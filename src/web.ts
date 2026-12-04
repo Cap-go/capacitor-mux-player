@@ -314,7 +314,8 @@ export class MuxPlayerWeb extends WebPlugin implements MuxPlayerPlugin {
 
     injectOverlayStyles();
 
-    const activeElement = document.activeElement;
+    // Deep active element so a trigger inside an open shadow root gets focus back on dismiss.
+    const activeElement = getDeepActiveElement();
     this.previousFocus =
       activeElement instanceof HTMLElement && activeElement !== document.body ? activeElement : undefined;
 
