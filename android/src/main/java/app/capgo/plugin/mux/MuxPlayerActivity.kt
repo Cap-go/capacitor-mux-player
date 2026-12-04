@@ -2,9 +2,12 @@ package app.capgo.plugin.mux
 
 import android.graphics.Color
 import android.os.Bundle
-import android.view.View
 import android.view.WindowManager
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -51,20 +54,20 @@ class MuxPlayerActivity : AppCompatActivity() {
         activeActivity = WeakReference(this)
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window.decorView.systemUiVisibility = (
-            View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                View.SYSTEM_UI_FLAG_FULLSCREEN or
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-            )
+        // Edge-to-edge immersive playback: the video draws under the system bars, which can be
+        // revealed transiently with a swipe (replaces the deprecated SYSTEM_UI_FLAG_* flags).
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
 
         playerView = PlayerView(this).apply {
             setBackgroundColor(Color.BLACK)
             useController = true
         }
         setContentView(playerView)
+        applyControllerInsets()
 
         val playbackId = intent.getStringExtra(EXTRA_PLAYBACK_ID)
         if (playbackId.isNullOrEmpty()) {
@@ -176,8 +179,25 @@ class MuxPlayerActivity : AppCompatActivity() {
         MuxPlayerPlugin.shared?.onPlayerDismissed()
     }
 
-    override fun onBackPressed() {
-        super.onBackPressed()
-        finish()
+    /**
+     * Keep the playback controls (seek bar, buttons) clear of display cutouts and the
+     * home-gesture area, while the video itself stays edge-to-edge.
+     */
+    private fun applyControllerInsets() {
+        val controller = playerView.findViewById<android.view.View>(androidx.media3.ui.R.id.exo_controller) ?: return
+        val base = intArrayOf(
+            controller.paddingLeft,
+            controller.paddingTop,
+            controller.paddingRight,
+            controller.paddingBottom
+        )
+        ViewCompat.setOnApplyWindowInsetsListener(controller) { view, insets ->
+            val safe = insets.getInsets(
+                WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.mandatorySystemGestures()
+            )
+            view.setPadding(base[0] + safe.left, base[1] + safe.top, base[2] + safe.right, base[3] + safe.bottom)
+            insets
+        }
+        ViewCompat.requestApplyInsets(controller)
     }
 }
