@@ -105,6 +105,31 @@ function prefersReducedMotion(): boolean {
   return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+interface SavedInlineStyle {
+  property: string;
+  value: string;
+  priority: string;
+}
+
+/** Snapshot inline longhands (value + priority) so they can be restored exactly, even if only one was set. */
+function saveInlineStyles(element: HTMLElement, properties: string[]): SavedInlineStyle[] {
+  return properties.map((property) => ({
+    property,
+    value: element.style.getPropertyValue(property),
+    priority: element.style.getPropertyPriority(property),
+  }));
+}
+
+function restoreInlineStyles(element: HTMLElement, saved: SavedInlineStyle[]): void {
+  for (const { property, value, priority } of saved) {
+    if (value) {
+      element.style.setProperty(property, value, priority);
+    } else {
+      element.style.removeProperty(property);
+    }
+  }
+}
+
 const FOCUSABLE_SELECTOR =
   'a[href], button, input, select, textarea, [tabindex], [contenteditable=""], [contenteditable="true"]';
 
@@ -150,7 +175,7 @@ export class MuxPlayerWeb extends WebPlugin implements MuxPlayerPlugin {
   private closeButton?: HTMLButtonElement;
   private lastPlayerName?: string;
   private previousFocus?: HTMLElement;
-  private previousRootOverflow?: string;
+  private previousRootOverflow?: SavedInlineStyle[];
   private overlayCloseHandler = () => this.dismiss();
 
   constructor() {
@@ -253,8 +278,10 @@ export class MuxPlayerWeb extends WebPlugin implements MuxPlayerPlugin {
     document.removeEventListener('focusin', this.handleFocusIn);
     this.closeButton?.removeEventListener('click', this.overlayCloseHandler);
 
-    document.documentElement.style.overflow = this.previousRootOverflow ?? '';
-    this.previousRootOverflow = undefined;
+    if (this.previousRootOverflow) {
+      restoreInlineStyles(document.documentElement, this.previousRootOverflow);
+      this.previousRootOverflow = undefined;
+    }
 
     this.container = undefined;
     this.player = undefined;
@@ -318,8 +345,9 @@ export class MuxPlayerWeb extends WebPlugin implements MuxPlayerPlugin {
 
     document.body.appendChild(container);
 
-    this.previousRootOverflow = document.documentElement.style.overflow;
-    document.documentElement.style.overflow = 'hidden';
+    this.previousRootOverflow = saveInlineStyles(document.documentElement, ['overflow-x', 'overflow-y']);
+    document.documentElement.style.setProperty('overflow-x', 'hidden', 'important');
+    document.documentElement.style.setProperty('overflow-y', 'hidden', 'important');
 
     this.container = container;
     this.player = player;
