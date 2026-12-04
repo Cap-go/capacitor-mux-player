@@ -105,6 +105,45 @@ function prefersReducedMotion(): boolean {
   return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button, input, select, textarea, [tabindex], [contenteditable=""], [contenteditable="true"]';
+
+function isFocusable(element: HTMLElement): boolean {
+  if (!element.matches(FOCUSABLE_SELECTOR) || element.tabIndex < 0) {
+    return false;
+  }
+  if ((element as HTMLButtonElement).disabled || element.closest('[inert]')) {
+    return false;
+  }
+  if (typeof element.checkVisibility === 'function') {
+    return element.checkVisibility({ visibilityProperty: true });
+  }
+  return element.getClientRects().length > 0;
+}
+
+/** Focusable elements in document order, descending into open shadow roots (mux-player's controls). */
+function getFocusableElements(root: Element | ShadowRoot): HTMLElement[] {
+  const result: HTMLElement[] = [];
+  for (const child of Array.from(root.children)) {
+    if (child instanceof HTMLElement && isFocusable(child)) {
+      result.push(child);
+    }
+    if (child.shadowRoot) {
+      result.push(...getFocusableElements(child.shadowRoot));
+    }
+    result.push(...getFocusableElements(child));
+  }
+  return result;
+}
+
+function getDeepActiveElement(): Element | null {
+  let active = document.activeElement;
+  while (active?.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+  return active;
+}
+
 export class MuxPlayerWeb extends WebPlugin implements MuxPlayerPlugin {
   private container?: HTMLDivElement;
   private player?: MuxPlayerElement;
@@ -310,8 +349,9 @@ export class MuxPlayerWeb extends WebPlugin implements MuxPlayerPlugin {
 
   private animateOut(container: HTMLElement, player?: HTMLElement): void {
     // Make the leaving overlay inert immediately so it never blocks the page underneath.
+    // `inert` also removes its controls from the tab order and the accessibility tree during the fade.
+    container.inert = true;
     container.style.pointerEvents = 'none';
-    container.setAttribute('aria-hidden', 'true');
 
     if (typeof container.animate !== 'function') {
       container.remove();
@@ -335,9 +375,36 @@ export class MuxPlayerWeb extends WebPlugin implements MuxPlayerPlugin {
   }
 
   private handleKeyDown(event: KeyboardEvent) {
-    if (event.key === 'Escape' && !event.defaultPrevented) {
+    if (event.defaultPrevented) {
+      return;
+    }
+    if (event.key === 'Escape') {
       event.preventDefault();
       this.dismiss();
+      return;
+    }
+    if (event.key === 'Tab' && this.container) {
+      this.wrapTabFocus(event, this.container);
+    }
+  }
+
+  /** Keep Tab / Shift+Tab cycling inside the dialog, including the player's shadow-DOM controls. */
+  private wrapTabFocus(event: KeyboardEvent, container: HTMLElement) {
+    const focusables = getFocusableElements(container);
+    if (focusables.length === 0) {
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = getDeepActiveElement();
+    const inside = !!active && focusables.includes(active as HTMLElement);
+
+    if (event.shiftKey && (active === first || !inside)) {
+      event.preventDefault();
+      last.focus({ preventScroll: true });
+    } else if (!event.shiftKey && (active === last || !inside)) {
+      event.preventDefault();
+      first.focus({ preventScroll: true });
     }
   }
 
