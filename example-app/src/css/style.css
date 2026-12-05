@@ -45,8 +45,7 @@ body {
   color: var(--ink);
   background:
     radial-gradient(circle at top right, rgba(34, 211, 238, 0.22) 0%, transparent 55%),
-    radial-gradient(circle at bottom left, rgba(99, 102, 241, 0.12) 0%, transparent 45%),
-    var(--surface-muted);
+    radial-gradient(circle at bottom left, rgba(99, 102, 241, 0.12) 0%, transparent 45%), var(--surface-muted);
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
 }
@@ -57,6 +56,14 @@ body {
   display: flex;
   flex-direction: column;
   gap: 1rem;
+}
+
+.columns,
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
 }
 
 .brand {
@@ -234,7 +241,10 @@ button {
   border: none;
   cursor: pointer;
   font-weight: 600;
-  transition: transform 0.15s ease, filter 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    transform 0.15s ease,
+    filter 0.15s ease,
+    box-shadow 0.15s ease;
   background: linear-gradient(120deg, var(--accent-start), var(--accent-end));
   color: #ffffff;
   box-shadow: 0 10px 20px rgba(79, 70, 229, 0.22);
@@ -310,5 +320,33 @@ button:not(:disabled):hover {
 
   #playButton {
     flex: 1 1 100%;
+  }
+}
+
+/* Wide screens (unfolded foldables, tablets, landscape): use the room with two columns
+   instead of one narrow column, and keep the controls and log in view next to the form. */
+@media (min-width: 840px) {
+  .app {
+    width: min(1120px, 100%);
+  }
+
+  .columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .log-pane {
+    max-height: 420px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none;
+  }
+
+  button:not(:disabled):hover {
+    transform: none;
   }
 }
