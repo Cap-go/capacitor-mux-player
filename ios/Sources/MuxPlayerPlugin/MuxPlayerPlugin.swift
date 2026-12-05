@@ -124,6 +124,16 @@ public class MuxPlayerPlugin: CAPPlugin, CAPBridgedPlugin, UIAdaptivePresentatio
         isPictureInPictureActive = true
     }
 
+    public func playerViewController(
+        _ playerViewController: AVPlayerViewController,
+        failedToStartPictureInPictureWithError error: Error
+    ) {
+        // The flag is set before AVKit knows whether PiP can start; clear it so that closing
+        // the full-screen player afterwards is still reported as a dismissal.
+        guard playerViewController === playerController else { return }
+        isPictureInPictureActive = false
+    }
+
     public func playerViewControllerDidStopPictureInPicture(_ playerViewController: AVPlayerViewController) {
         isPictureInPictureActive = false
         // Closing the floating window without restoring the full-screen player ends the session.
