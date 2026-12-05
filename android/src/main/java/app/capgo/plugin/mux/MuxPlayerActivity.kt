@@ -34,6 +34,10 @@ class MuxPlayerActivity : AppCompatActivity() {
         const val EXTRA_ENABLE_SMART_CACHE = "enableSmartCache"
         const val EXTRA_DEBUG = "debug"
 
+        private const val STATE_POSITION_MS = "muxPlayer.positionMs"
+        private const val STATE_PLAY_WHEN_READY = "muxPlayer.playWhenReady"
+        private const val STATE_READY_DISPATCHED = "muxPlayer.readyDispatched"
+
         private var activeActivity: WeakReference<MuxPlayerActivity>? = null
 
         fun finishActive() {
@@ -88,6 +92,13 @@ class MuxPlayerActivity : AppCompatActivity() {
         val debug = intent.getBooleanExtra(EXTRA_DEBUG, false)
 
         preferredPlayerName = playerName
+
+        // Restore playback after a recreation (fold/unfold or display change not covered by configChanges).
+        val savedPositionMs = savedInstanceState?.takeIf { it.containsKey(STATE_POSITION_MS) }?.getLong(STATE_POSITION_MS)
+        val savedPlayWhenReady = savedInstanceState
+            ?.takeIf { it.containsKey(STATE_PLAY_WHEN_READY) }
+            ?.getBoolean(STATE_PLAY_WHEN_READY)
+        readyDispatched = savedInstanceState?.getBoolean(STATE_READY_DISPATCHED, false) ?: false
 
         val builder = MuxPlayer.Builder(this)
         if (!envKey.isNullOrEmpty()) {
@@ -157,12 +168,19 @@ class MuxPlayerActivity : AppCompatActivity() {
             }
         })
 
-        if (!startTime.isNaN()) {
-            muxPlayer.seekTo((startTime * 1000).toLong())
-        }
+        PlaybackResume.initialPositionMs(savedPositionMs, startTime)?.let { muxPlayer.seekTo(it) }
 
         muxPlayer.prepare()
-        muxPlayer.playWhenReady = autoPlay
+        muxPlayer.playWhenReady = PlaybackResume.playWhenReady(savedPlayWhenReady, autoPlay)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        player?.let {
+            outState.putLong(STATE_POSITION_MS, it.currentPosition)
+            outState.putBoolean(STATE_PLAY_WHEN_READY, it.playWhenReady)
+        }
+        outState.putBoolean(STATE_READY_DISPATCHED, readyDispatched)
     }
 
     override fun onDestroy() {
@@ -176,7 +194,9 @@ class MuxPlayerActivity : AppCompatActivity() {
             activeActivity = null
         }
 
-        MuxPlayerPlugin.shared?.onPlayerDismissed()
+        if (PlaybackResume.shouldNotifyDismissal(isChangingConfigurations)) {
+            MuxPlayerPlugin.shared?.onPlayerDismissed()
+        }
     }
 
     /**

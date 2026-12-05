@@ -8,7 +8,8 @@ import MuxPlayerSwift
 #if canImport(MuxPlayerSwift)
 
 @objc(MuxPlayerPlugin)
-public class MuxPlayerPlugin: CAPPlugin, CAPBridgedPlugin, UIAdaptivePresentationControllerDelegate {
+public class MuxPlayerPlugin: CAPPlugin, CAPBridgedPlugin, UIAdaptivePresentationControllerDelegate,
+                               AVPlayerViewControllerDelegate {
     private let pluginVersion: String = "9.0.1"
     public let identifier = "MuxPlayerPlugin"
     public let jsName = "MuxPlayer"
@@ -78,19 +79,40 @@ public class MuxPlayerPlugin: CAPPlugin, CAPBridgedPlugin, UIAdaptivePresentatio
             }
 
             controller.dismiss(animated: true) {
-                self.handleDismissal()
+                self.handleDismissal(of: controller)
                 call.resolve()
             }
         }
     }
 
     @objc public func isActive(_ call: CAPPluginCall) {
-        let active = playerController != nil
-        call.resolve(["active": active])
+        DispatchQueue.main.async {
+            // Safety net: if the player left the screen without any callback reaching us,
+            // report it as dismissed instead of claiming it is still active.
+            if let controller = self.playerController,
+               controller.presentingViewController == nil,
+               !controller.isBeingPresented,
+               controller.viewIfLoaded?.window == nil {
+                self.handleDismissal(of: controller)
+            }
+            call.resolve(["active": self.playerController != nil])
+        }
     }
 
     public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        handleDismissal()
+        handleDismissal(of: presentationController.presentedViewController)
+    }
+
+    /// AVKit's own close (X) button ends the full-screen presentation without going through
+    /// `presentationControllerDidDismiss`, which only fires for interactive swipe dismissals.
+    public func playerViewController(
+        _ playerViewController: AVPlayerViewController,
+        willEndFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator
+    ) {
+        coordinator.animate(alongsideTransition: nil) { [weak self, weak playerViewController] context in
+            guard !context.isCancelled, let playerViewController else { return }
+            self?.handleDismissal(of: playerViewController)
+        }
     }
 
     private func presentPlayer(
@@ -135,6 +157,7 @@ public class MuxPlayerPlugin: CAPPlugin, CAPBridgedPlugin, UIAdaptivePresentatio
         )
 
         controller.modalPresentationStyle = .fullScreen
+        controller.delegate = self
         controller.presentationController?.delegate = self
 
         if let title {
@@ -170,8 +193,9 @@ public class MuxPlayerPlugin: CAPPlugin, CAPBridgedPlugin, UIAdaptivePresentatio
         }
     }
 
-    private func handleDismissal() {
-        guard playerController != nil else { return }
+    private func handleDismissal(of controller: UIViewController) {
+        // Ignore late callbacks from a player that was already replaced by a newer `play()`.
+        guard let current = playerController, current === controller else { return }
         cleanUpObservers()
         playerController = nil
         lastMonitoringOptions = nil
