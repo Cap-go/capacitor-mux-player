@@ -121,6 +121,8 @@ public class MuxPlayerPlugin: CAPPlugin, CAPBridgedPlugin, UIAdaptivePresentatio
     }
 
     public func playerViewControllerWillStartPictureInPicture(_ playerViewController: AVPlayerViewController) {
+        // PiP callbacks from a player that a newer `play()` replaced must not touch the current one.
+        guard playerViewController === playerController else { return }
         isPictureInPictureActive = true
     }
 
@@ -135,6 +137,7 @@ public class MuxPlayerPlugin: CAPPlugin, CAPBridgedPlugin, UIAdaptivePresentatio
     }
 
     public func playerViewControllerDidStopPictureInPicture(_ playerViewController: AVPlayerViewController) {
+        guard playerViewController === playerController else { return }
         isPictureInPictureActive = false
         // Closing the floating window without restoring the full-screen player ends the session.
         if playerViewController.presentingViewController == nil, !playerViewController.isBeingPresented {
@@ -146,6 +149,12 @@ public class MuxPlayerPlugin: CAPPlugin, CAPBridgedPlugin, UIAdaptivePresentatio
         _ playerViewController: AVPlayerViewController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) {
+        guard playerViewController === playerController else {
+            // A newer `play()` replaced this player: never bring back a player the plugin no longer owns.
+            playerViewController.player?.pause()
+            completionHandler(false)
+            return
+        }
         guard playerViewController.presentingViewController == nil,
               let bridgeController = bridge?.viewController else {
             completionHandler(true)
