@@ -8,7 +8,8 @@ import MuxPlayerSwift
 #if canImport(MuxPlayerSwift)
 
 @objc(MuxPlayerPlugin)
-public class MuxPlayerPlugin: CAPPlugin, CAPBridgedPlugin, UIAdaptivePresentationControllerDelegate {
+public class MuxPlayerPlugin: CAPPlugin, CAPBridgedPlugin, UIAdaptivePresentationControllerDelegate,
+                               AVPlayerViewControllerDelegate {
     private let pluginVersion: String = "9.0.1"
     public let identifier = "MuxPlayerPlugin"
     public let jsName = "MuxPlayer"
@@ -26,6 +27,7 @@ public class MuxPlayerPlugin: CAPPlugin, CAPBridgedPlugin, UIAdaptivePresentatio
     private var playbackErrorObserver: NSObjectProtocol?
     private var lastTimeControlStatus: AVPlayer.TimeControlStatus?
     private var lastMonitoringOptions: MonitoringOptions?
+    private var isPictureInPictureActive = false
 
     @objc public func play(_ call: CAPPluginCall) {
         guard let playbackId = call.getString("playbackId"), !playbackId.isEmpty else {
@@ -78,19 +80,89 @@ public class MuxPlayerPlugin: CAPPlugin, CAPBridgedPlugin, UIAdaptivePresentatio
             }
 
             controller.dismiss(animated: true) {
-                self.handleDismissal()
+                self.handleDismissal(of: controller)
                 call.resolve()
             }
         }
     }
 
     @objc public func isActive(_ call: CAPPluginCall) {
-        let active = playerController != nil
-        call.resolve(["active": active])
+        DispatchQueue.main.async {
+            // Safety net: if the player left the screen without any callback reaching us,
+            // report it as dismissed instead of claiming it is still active.
+            if let controller = self.playerController,
+               !self.isPictureInPictureActive,
+               controller.presentingViewController == nil,
+               !controller.isBeingPresented,
+               controller.viewIfLoaded?.window == nil {
+                self.handleDismissal(of: controller)
+            }
+            call.resolve(["active": self.playerController != nil])
+        }
     }
 
     public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        handleDismissal()
+        handleDismissal(of: presentationController.presentedViewController)
+    }
+
+    /// AVKit's own close (X) button ends the full-screen presentation without going through
+    /// `presentationControllerDidDismiss`, which only fires for interactive swipe dismissals.
+    public func playerViewController(
+        _ playerViewController: AVPlayerViewController,
+        willEndFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator
+    ) {
+        coordinator.animate(alongsideTransition: nil) { [weak self, weak playerViewController] context in
+            // Entering Picture in Picture also ends full screen, but playback is still active.
+            guard let self, !context.isCancelled, !self.isPictureInPictureActive, let playerViewController else {
+                return
+            }
+            self.handleDismissal(of: playerViewController)
+        }
+    }
+
+    public func playerViewControllerWillStartPictureInPicture(_ playerViewController: AVPlayerViewController) {
+        // PiP callbacks from a player that a newer `play()` replaced must not touch the current one.
+        guard playerViewController === playerController else { return }
+        isPictureInPictureActive = true
+    }
+
+    public func playerViewController(
+        _ playerViewController: AVPlayerViewController,
+        failedToStartPictureInPictureWithError error: Error
+    ) {
+        // The flag is set before AVKit knows whether PiP can start; clear it so that closing
+        // the full-screen player afterwards is still reported as a dismissal.
+        guard playerViewController === playerController else { return }
+        isPictureInPictureActive = false
+    }
+
+    public func playerViewControllerDidStopPictureInPicture(_ playerViewController: AVPlayerViewController) {
+        guard playerViewController === playerController else { return }
+        isPictureInPictureActive = false
+        // Closing the floating window without restoring the full-screen player ends the session.
+        if playerViewController.presentingViewController == nil, !playerViewController.isBeingPresented {
+            handleDismissal(of: playerViewController)
+        }
+    }
+
+    public func playerViewController(
+        _ playerViewController: AVPlayerViewController,
+        restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
+    ) {
+        guard playerViewController === playerController else {
+            // A newer `play()` replaced this player: never bring back a player the plugin no longer owns.
+            playerViewController.player?.pause()
+            completionHandler(false)
+            return
+        }
+        guard playerViewController.presentingViewController == nil,
+              let bridgeController = bridge?.viewController else {
+            completionHandler(true)
+            return
+        }
+        bridgeController.present(playerViewController, animated: true) {
+            completionHandler(true)
+        }
     }
 
     private func presentPlayer(
@@ -113,6 +185,7 @@ public class MuxPlayerPlugin: CAPPlugin, CAPBridgedPlugin, UIAdaptivePresentatio
         }
 
         cleanUpObservers()
+        isPictureInPictureActive = false
 
         let playbackOptions = buildPlaybackOptions(
             playbackToken: playbackToken,
@@ -135,6 +208,7 @@ public class MuxPlayerPlugin: CAPPlugin, CAPBridgedPlugin, UIAdaptivePresentatio
         )
 
         controller.modalPresentationStyle = .fullScreen
+        controller.delegate = self
         controller.presentationController?.delegate = self
 
         if let title {
@@ -170,9 +244,11 @@ public class MuxPlayerPlugin: CAPPlugin, CAPBridgedPlugin, UIAdaptivePresentatio
         }
     }
 
-    private func handleDismissal() {
-        guard playerController != nil else { return }
+    private func handleDismissal(of controller: UIViewController) {
+        // Ignore late callbacks from a player that was already replaced by a newer `play()`.
+        guard let current = playerController, current === controller else { return }
         cleanUpObservers()
+        isPictureInPictureActive = false
         playerController = nil
         lastMonitoringOptions = nil
         notifyListeners("playerDismissed", data: [:])
